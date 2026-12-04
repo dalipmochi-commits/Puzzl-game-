@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>3D Puzzle Race</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#111;font-family:sans-serif;touch-action:manipulation}
+  .half{position:absolute;left:0;width:100%;height:50%}
+  #h2{top:0;transform:rotate(180deg)}
+  #h1{top:50%}
+  canvas{width:100%;height:100%;display:block}
+  #msg{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);color:#fff;font-size:48px;font-weight:bold;z-index:10;text-align:center;text-shadow:0 0 10px #000;pointer-events:none}
+  #line{position:absolute;top:50%;left:0;width:100%;height:4px;background:#fff;z-index:5}
+  #restart{position:absolute;top:50%;right:10px;transform:translateY(-50%);z-index:11;padding:8px 14px;font-size:16px}
+</style>
+</head>
+<body>
+<div class="half" id="h2"></div>
+<div class="half" id="h1"></div>
+<div id="line"></div>
+<div id="msg"></div>
+<button id="restart">Restart</button>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const N=3, SIZE=N*N;
+let seed=Date.now()%100000;
+function rnd(){seed=(seed*16807)%2147483647;return seed/2147483647;}
+
+function makeStart(){
+  let a=[1,2,3,4,5,6,7,8,0];
+  let e=8;
+  for(let i=0;i<200;i++){
+    const r=Math.floor(e/N),c=e%N,opts=[];
+    if(r>0)opts.push(e-N);
+    if(r<N-1)opts.push(e+N);
+    if(c>0)opts.push(e-1);
+    if(c<N-1)opts.push(e+1);
+    const m=opts[Math.floor(rnd()*opts.length)];
+    a[e]=a[m];a[m]=0;e=m;
+  }
+  return a;
+}
+
+function numTexture(n,color){
+  const c=document.createElement('canvas');c.width=c.height=128;
+  const x=c.getContext('2d');
+  x.fillStyle=color;x.fillRect(0,0,128,128);
+  x.strokeStyle='#fff';x.lineWidth=6;x.strokeRect(3,3,122,122);
+  x.fillStyle='#fff';x.font='bold 80px sans-serif';
+  x.textAlign='center';x.textBaseline='middle';
+  x.fillText(n,64,70);
+  return new THREE.CanvasTexture(c);
+}
+
+class Player{
+  constructor(el,color,startArr){
+    this.el=el;this.board=startArr.slice();this.done=false;this.moves=0;
+    this.scene=new THREE.Scene();
+    this.scene.background=new THREE.Color(0x1a1a2e);
+    const w=el.clientWidth,h=el.clientHeight;
+    this.camera=new THREE.PerspectiveCamera(50,w/h,0.1,100);
+    this.camera.position.set(0,-5.5,6.5);
+    this.camera.lookAt(0,0,0);
+    this.renderer=new THREE.WebGLRenderer({antialias:true});
+    this.renderer.setSize(w,h);
+    el.appendChild(this.renderer.domElement);
+    const l=new THREE.DirectionalLight(0xffffff,1);l.position.set(3,-4,8);
+    this.scene.add(l,new THREE.AmbientLight(0xffffff,0.55));
+    this.meshes={};
+    const geo=new THREE.BoxGeometry(1.35,1.35,0.6);
+    for(let n=1;n<SIZE;n++){
+      const m=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({map:numTexture(n,color)}));
+      m.userData.n=n;this.meshes[n]=m;this.scene.add(m);
+    }
+    this.targets={};
+    this.layout(true);
+    this.ray=new THREE.Raycaster();
+    this.renderer.domElement.addEventListener('pointerdown',e=>this.click(e));
+  }
+  pos(i){return new THREE.Vector3((i%N-1)*1.5,(1-Math.floor(i/N))*1.5,0);}
+  layout(instant){
+    this.board.forEach((n,i)=>{
+      if(n){this.targets[n]=this.pos(i);if(instant)this.meshes[n].position.copy(this.targets[n]);}
+    });
+  }
+  click(e){
+    if(this.done||locked)return;
+    const r=this.renderer.domElement.getBoundingClientRect();
+    let x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;
+    if(this.el.id==='h2'){x=1-x;y=1-y;}
+    const mouse=new THREE.Vector2(x*2-1,-(y*2-1));
+    this.ray.setFromCamera(mouse,this.camera);
+    const hit=this.ray.intersectObjects(Object.values(this.meshes))[0];
+    if(!hit)return;
+    const n=hit.object.userData.n;
+    const i=this.board.indexOf(n),e0=this.board.indexOf(0);
+    const ri=Math.floor(i/N),ci=i%N,re=Math.floor(e0/N),ce=e0%N;
+    if(Math.abs(ri-re)+Math.abs(ci-ce)===1){
+      this.board[e0]=n;this.board[i]=0;this.moves++;
+      this.layout(false);
+      if(this.board.every((v,k)=>v===(k===SIZE-1?0:k+1)))win(this);
+    }
+  }
+  render(){
+    for(const n in this.meshes){
+      this.meshes[n].position.lerp(this.targets[n],0.25);
+    }
+    this.renderer.render(this.scene,this.camera);
+  }
+}
+
+let p1,p2,locked=true;
+const msg=document.getElementById('msg');
+
+function start(){
+  document.getElementById('h1').innerHTML='';
+  document.getElementById('h2').innerHTML='';
+  const arr=makeStart();
+  p1=new Player(document.getElementById('h1'),'#2a6fdb',arr);
+  p2=new Player(document.getElementById('h2'),'#db2a4a',arr);
+  locked=true;
+  let c=3;msg.textContent=c;
+  const t=setInterval(()=>{
+    c--;
+    if(c>0)msg.textContent=c;
+    else if(c===0)msg.textContent='GO!';
+    else{msg.textContent='';locked=false;clearInterval(t);}
+  },800);
+}
+
+function win(p){
+  locked=true;
+  msg.textContent=(p===p1?'Player 1':'Player 2')+' जीत गया!';
+}
+
+function loop(){
+  requestAnimationFrame(loop);
+  if(p1){p1.render();p2.render();}
+}
+
+document.getElementById('restart').onclick=()=>{seed=Date.now()%100000;start();};
+start();loop();
+</script>
+</body>
+</html>
